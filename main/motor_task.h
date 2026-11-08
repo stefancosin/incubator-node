@@ -8,7 +8,9 @@
 #include "mqtt_link.h"
 
 /// Exclusively owns the stepper motor. Runs commands received on its
-/// queue (see MotorCmd) - AUTO 180-degree turns and MANUAL on/off.
+/// queue (see MotorCmd) - AUTO 180-degree turns (alternating direction,
+/// so the eggs rock +/-45 deg instead of always rolling the same way)
+/// and MANUAL on/off.
 /// Stepping happens on its own task instead of being polled from a shared
 /// loop() like the original firmware, so a 2048-step turn never blocks
 /// sensor reads or MQTT handling.
@@ -21,6 +23,7 @@ private:
     IncubatorState *pState_ = nullptr;
     MqttLink *pMqtt_ = nullptr;
     Stepper28BYJ48 motor_;
+    bool turnForward_ = true;   ///< direction of the next AUTO turn
 
     static void taskEntry(void *pvParameters);
     void run();

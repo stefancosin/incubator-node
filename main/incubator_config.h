@@ -23,13 +23,20 @@
 #define STEPPER_IN2_GPIO           GPIO_NUM_26
 #define STEPPER_IN3_GPIO           GPIO_NUM_27
 #define STEPPER_IN4_GPIO           GPIO_NUM_14
+/* 2048 half-steps = 180 deg of the motor output shaft. The belt rolls the
+   eggs over a roller roughly half the egg radius, so one turn rotates each
+   egg by ~90 deg - i.e. +/-45 deg when the direction alternates (French 1997,
+   Boleli et al. 2016: 90 deg per hour via 45 deg side-to-side tilting) */
 #define STEPPER_STEPS_180_DEG      2048
 #define STEPPER_STEP_DELAY_MS      1
 
 /* ---- AUTO mode thresholds - default values only, runtime-configurable
    via incubator/peripherals/temp_low|temp_high/set (see IncubatorState) ---- */
-#define TEMP_LOW_C                 25.0f
-#define TEMP_HIGH_C                30.0f
+/* DHT11 only reports whole degrees, so the recommended 37.5-38.0 C band
+   cannot be resolved - use 37/38 and stay on the lower side, since
+   overheating is more harmful to the embryo than a slight underheat */
+#define TEMP_LOW_C                 37.0f
+#define TEMP_HIGH_C                38.0f
 
 /* Sanity bounds for values coming in over MQTT - rejects e.g. a typo'd
    "250" that would leave the heater or cooler stuck on permanently */
@@ -38,7 +45,9 @@
 
 /* ---- Timing ---- */
 #define SENSOR_READ_INTERVAL_MS    2000
-#define EGG_TURN_INTERVAL_MS       10000
+/* Commercial practice: turn once per hour until day 18. For a quick
+   demo of the mechanism temporarily set this to e.g. 10000 (10 s). */
+#define EGG_TURN_INTERVAL_MS       (60UL * 60UL * 1000UL)
 
 /* DHT11 units occasionally miss a read even when wired correctly (a known
    quirk of the sensor) - require this many consecutive failures before

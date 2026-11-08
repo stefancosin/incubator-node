@@ -16,7 +16,7 @@ void MotorTask::runAutoTurn180() {
     publishMotorState(true);
 
     for (int i = 0; i < STEPPER_STEPS_180_DEG; i++) {
-        motor_.step(true);
+        motor_.step(turnForward_);
         vTaskDelay(pdMS_TO_TICKS(STEPPER_STEP_DELAY_MS));
 
         MotorCmd cmd;
@@ -30,6 +30,11 @@ void MotorTask::runAutoTurn180() {
     }
 
     motor_.stop();
+
+    /* Next AUTO turn goes the other way - eggs rock back and forth
+       (+/-45 deg) like on a tilting tray instead of rolling in circles */
+    turnForward_ = !turnForward_;
+
     publishMotorState(false);
 }
 
