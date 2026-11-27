@@ -8,6 +8,19 @@ menu "Incubator Node Configuration"
         string "WiFi Password"
         default "mypassword"
 
+    config INCUBATOR_WIFI_SSID_2
+        string "Fallback WiFi SSID (optional)"
+        default ""
+        help
+            Second network to try when the first one can't be joined, or when
+            the MQTT broker can't be reached on it for a minute - e.g. a
+            second access point for when the usual router isn't around.
+            Leave empty to use only the first network.
+
+    config INCUBATOR_WIFI_PASSWORD_2
+        string "Fallback WiFi password"
+        default ""
+
     config INCUBATOR_MQTT_BROKER_URI
         string "MQTT broker URI"
         default "mqtt://rpi-platform.local:1883"

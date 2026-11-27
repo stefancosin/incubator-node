@@ -7,32 +7,83 @@
 static const char *TAG = "wifi_connect";
 
 #define WIFI_CONNECTED_BIT BIT0
-#define WIFI_FAIL_BIT      BIT1
-#define WIFI_MAX_RETRY     10
+
+/* Failed attempts on one network before trying the other. A failed attempt
+   takes ~2.4 s (a scan, then the disconnect event), so this is a few
+   seconds of patience per network - enough to ride out a momentary dropout
+   without clinging to a network that isn't there. */
+#define WIFI_ATTEMPTS_PER_NETWORK 3
+
+struct WifiNetwork {
+    const char *pSsid;
+    const char *pPassword;
+};
+
+/* The second entry is optional: an empty SSID means "not configured" */
+static const WifiNetwork kNetworks[] = {
+    {CONFIG_INCUBATOR_WIFI_SSID,   CONFIG_INCUBATOR_WIFI_PASSWORD},
+    {CONFIG_INCUBATOR_WIFI_SSID_2, CONFIG_INCUBATOR_WIFI_PASSWORD_2},
+};
 
 void WifiConnection::eventHandlerTrampoline(void *pArg, esp_event_base_t base, int32_t id, void *pData) {
     static_cast<WifiConnection *>(pArg)->handleEvent(base, id, pData);
 }
 
+void WifiConnection::advanceNetwork() {
+    networkIndex_ = (networkIndex_ + 1) % networkCount_;
+    failedAttempts_ = 0;
+}
+
+void WifiConnection::connectTo(int index) {
+
+    wifi_config_t cfg = {};
+    std::strncpy((char *) cfg.sta.ssid, kNetworks[index].pSsid, sizeof(cfg.sta.ssid) - 1);
+    std::strncpy((char *) cfg.sta.password, kNetworks[index].pPassword, sizeof(cfg.sta.password) - 1);
+    cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+
+    ESP_LOGI(TAG, "Connecting to WiFi SSID \"%s\"", kNetworks[index].pSsid);
+
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    if (err == ESP_OK) {
+        err = esp_wifi_connect();
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Could not start connecting: %s", esp_err_to_name(err));
+    }
+}
+
 void WifiConnection::handleEvent(esp_event_base_t base, int32_t id, void *pData) {
 
     if ((base == WIFI_EVENT) && (id == WIFI_EVENT_STA_START)) {
-        esp_wifi_connect();
+        connectTo(networkIndex_);
     } else if ((base == WIFI_EVENT) && (id == WIFI_EVENT_STA_DISCONNECTED)) {
         auto *pInfo = static_cast<wifi_event_sta_disconnected_t *>(pData);
-        ESP_LOGW(TAG, "Disconnected, reason=%d", pInfo->reason);
+        ESP_LOGW(TAG, "Disconnected from \"%s\", reason=%d", kNetworks[networkIndex_].pSsid, pInfo->reason);
 
-        if (retryCount_ < WIFI_MAX_RETRY) {
-            esp_wifi_connect();
-            retryCount_++;
-            ESP_LOGW(TAG, "Retrying WiFi connection (%d/%d)", retryCount_, WIFI_MAX_RETRY);
+        if (switchRequested_.exchange(false)) {
+            advanceNetwork();
         } else {
-            xEventGroupSetBits(eventGroup_, WIFI_FAIL_BIT);
+            failedAttempts_++;
+            if ((networkCount_ > 1) && (failedAttempts_ >= WIFI_ATTEMPTS_PER_NETWORK)) {
+                advanceNetwork();
+            }
         }
+
+        connectTo(networkIndex_);
     } else if ((base == IP_EVENT) && (id == IP_EVENT_STA_GOT_IP)) {
-        retryCount_ = 0;
+        failedAttempts_ = 0;
         xEventGroupSetBits(eventGroup_, WIFI_CONNECTED_BIT);
     }
+}
+
+void WifiConnection::switchToNextNetwork() {
+
+    if (networkCount_ < 2) {
+        return;
+    }
+
+    switchRequested_ = true;
+    esp_wifi_disconnect(); /* -> STA_DISCONNECTED -> handleEvent() connects to the next one */
 }
 
 esp_err_t WifiConnection::connectAndWait() {
@@ -41,6 +92,8 @@ esp_err_t WifiConnection::connectAndWait() {
     if (eventGroup_ == nullptr) {
         return ESP_ERR_NO_MEM;
     }
+
+    networkCount_ = (kNetworks[1].pSsid[0] != '\0') ? 2 : 1;
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -58,25 +111,13 @@ esp_err_t WifiConnection::connectAndWait() {
                                                           &WifiConnection::eventHandlerTrampoline,
                                                           this, &instanceIp));
 
-    wifi_config_t wifiCfg = {};
-    std::strncpy((char *) wifiCfg.sta.ssid, CONFIG_INCUBATOR_WIFI_SSID, sizeof(wifiCfg.sta.ssid) - 1);
-    std::strncpy((char *) wifiCfg.sta.password, CONFIG_INCUBATOR_WIFI_PASSWORD, sizeof(wifiCfg.sta.password) - 1);
-    wifiCfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
-
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifiCfg));
-    ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_ERROR_CHECK(esp_wifi_start()); /* -> STA_START -> handleEvent() starts the first attempt */
 
-    ESP_LOGI(TAG, "Connecting to WiFi SSID \"%s\"", CONFIG_INCUBATOR_WIFI_SSID);
+    /* No timeout on purpose: with nothing to talk to there is nothing useful
+       to do instead, and handleEvent() keeps alternating networks meanwhile */
+    xEventGroupWaitBits(eventGroup_, WIFI_CONNECTED_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
 
-    EventBits_t bits = xEventGroupWaitBits(eventGroup_, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
-                                            pdFALSE, pdFALSE, portMAX_DELAY);
-
-    if (bits & WIFI_CONNECTED_BIT) {
-        ESP_LOGI(TAG, "WiFi connected");
-        return ESP_OK;
-    }
-
-    ESP_LOGE(TAG, "WiFi failed to connect after %d retries", WIFI_MAX_RETRY);
-    return ESP_FAIL;
+    ESP_LOGI(TAG, "WiFi connected to \"%s\"", kNetworks[networkIndex_].pSsid);
+    return ESP_OK;
 }
