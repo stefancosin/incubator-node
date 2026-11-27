@@ -28,7 +28,11 @@
    egg by ~90 deg - i.e. +/-45 deg when the direction alternates (French 1997,
    Boleli et al. 2016: 90 deg per hour via 45 deg side-to-side tilting) */
 #define STEPPER_STEPS_180_DEG      2048
-#define STEPPER_STEP_DELAY_MS      1
+/* 2 ms per half-step = 500 steps/s. At 1 ms (1000 steps/s) the motor
+   occasionally skipped steps and buzzed - the datasheet start frequency of
+   the unloaded 28BYJ-48 is >600 Hz, so 500 Hz leaves a torque margin.
+   A 180 deg turn now takes ~4.1 s, negligible against the 1 h interval. */
+#define STEPPER_STEP_DELAY_MS      2
 
 /* ---- AUTO mode thresholds - default values only, runtime-configurable
    via incubator/peripherals/temp_low|temp_high/set (see IncubatorState) ---- */
