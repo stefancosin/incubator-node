@@ -44,6 +44,12 @@ Connects to the broker configured via `idf.py menuconfig` and talks the topic sc
 
 Actuator `/set` commands are only honored in MANUAL mode; a `mode`/threshold `/set` is always honored.
 
+### WiFi and finding the broker
+
+The node joins the SSID set under `idf.py menuconfig`; an optional second network can be configured as a fallback (for example a second access point for when the usual router isn't around). `WifiConnection` never gives up: after 3 failed attempts on one network it moves on to the other, and keeps alternating - also after the first connection, so a network that disappears is followed automatically instead of leaving the node offline until reboot. `MqttLink` additionally watches the broker: if it stays unreachable for 60 s while WiFi still looks fine (say the broker's host moved to a different network), it asks WiFi to switch networks.
+
+The broker is addressed by name (`rpi-platform.local` by default) instead of a fixed IP: lwIP resolves `.local` names with a one-shot mDNS query, so the address can change with the network without reflashing.
+
 ## Building and flashing
 
 Requires [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/get-started/index.html) (built against v5.3).
