@@ -114,10 +114,12 @@ void MqttLink::handleEvent(int32_t eventId, void *pEventData) {
     switch (static_cast<esp_mqtt_event_id_t>(eventId)) {
         case MQTT_EVENT_CONNECTED:
             ESP_LOGI(TAG, "Connected to broker");
+            disarmWatchdog();
             esp_mqtt_client_subscribe(client_, MQTT_TOPIC_PERIPHERAL_SET_FILTER, 1);
             break;
         case MQTT_EVENT_DISCONNECTED:
             ESP_LOGW(TAG, "Disconnected from broker");
+            armWatchdog();
             break;
         case MQTT_EVENT_DATA:
             handleIncomingMessage(event->topic, event->topic_len, event->data, event->data_len);
@@ -130,9 +132,58 @@ void MqttLink::handleEvent(int32_t eventId, void *pEventData) {
     }
 }
 
-esp_err_t MqttLink::start(QueueHandle_t controlQueue) {
+/* Invariant: the watchdog runs whenever we are NOT connected to the broker
+   (started at start and on a disconnect, stopped on connect). If it ever
+   fires, the broker has been unreachable for BROKER_UNREACHABLE_MS.
+
+   Must not restart a countdown that is already running: while the broker is
+   down, esp-mqtt posts DISCONNECTED after every failed reconnect attempt
+   (every ~17 s), and restarting on each one would keep pushing the deadline
+   out so it could never expire. */
+void MqttLink::armWatchdog() {
+    if ((watchdog_ == nullptr) || esp_timer_is_active(watchdog_)) {
+        return;
+    }
+    esp_timer_start_once(watchdog_, (uint64_t) BROKER_UNREACHABLE_MS * 1000ULL);
+}
+
+void MqttLink::disarmWatchdog() {
+    if (watchdog_ != nullptr) {
+        esp_timer_stop(watchdog_);
+    }
+}
+
+void MqttLink::watchdogTrampoline(void *pArg) {
+    static_cast<MqttLink *>(pArg)->onWatchdogFired();
+}
+
+void MqttLink::onWatchdogFired() {
+
+    ESP_LOGW(TAG, "Broker unreachable for %d s", BROKER_UNREACHABLE_MS / 1000);
+
+    if (onUnreachable_ != nullptr) {
+        onUnreachable_(pCallbackArg_);
+    }
+
+    armWatchdog(); /* still not connected: ask again in another interval */
+}
+
+esp_err_t MqttLink::start(QueueHandle_t controlQueue, UnreachableCallback onUnreachable,
+                          void *pCallbackArg) {
 
     controlQueue_ = controlQueue;
+    onUnreachable_ = onUnreachable;
+    pCallbackArg_ = pCallbackArg;
+
+    esp_timer_create_args_t timerArgs = {};
+    timerArgs.callback = &MqttLink::watchdogTrampoline;
+    timerArgs.arg = this;
+    timerArgs.dispatch_method = ESP_TIMER_TASK;
+    timerArgs.name = "broker_watchdog";
+    esp_err_t timerErr = esp_timer_create(&timerArgs, &watchdog_);
+    if (timerErr != ESP_OK) {
+        return timerErr;
+    }
 
     esp_mqtt_client_config_t cfg = {};
     cfg.broker.address.uri = CONFIG_INCUBATOR_MQTT_BROKER_URI;
@@ -146,6 +197,7 @@ esp_err_t MqttLink::start(QueueHandle_t controlQueue) {
     esp_mqtt_client_register_event(client_, static_cast<esp_mqtt_event_id_t>(ESP_EVENT_ANY_ID),
                                     &MqttLink::eventHandlerTrampoline, this);
 
+    armWatchdog(); /* before starting, so a fast CONNECTED can't be raced past */
     return esp_mqtt_client_start(client_);
 }
 

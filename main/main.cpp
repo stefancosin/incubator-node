@@ -12,6 +12,13 @@
 
 static const char *TAG = "main";
 
+/* MqttLink knows when the broker has been unreachable for too long; WifiConnection
+   knows how to leave for its other network. Neither knows about the other -
+   app_main is the one place that wires them together. */
+static void switchWifiNetwork(void *pArg) {
+    static_cast<WifiConnection *>(pArg)->switchToNextNetwork();
+}
+
 /* ESP-IDF's startup code looks up app_main() with C linkage - this is the
    C++ project's equivalent of main(), there is no separate int main(). */
 extern "C" void app_main(void) {
@@ -37,7 +44,7 @@ extern "C" void app_main(void) {
     QueueHandle_t motorQueue = xQueueCreate(5, sizeof(MotorCmd));
 
     static MqttLink mqtt;
-    ESP_ERROR_CHECK(mqtt.start(controlQueue));
+    ESP_ERROR_CHECK(mqtt.start(controlQueue, &switchWifiNetwork, &wifi));
 
     /* static: these tasks run forever, so the objects backing them must
        outlive app_main()'s stack frame without resorting to heap alloc */

@@ -59,6 +59,13 @@
    fault screen over a still-valid last reading */
 #define SENSOR_FAULT_THRESHOLD     3
 
+/* If the MQTT broker stays unreachable this long, WiFi is told to try its
+   other configured network (a no-op with only one) - e.g. the broker's host
+   has moved to a different network while this node is still happily
+   connected to the old one. Long enough that the broker host rebooting
+   (about a minute) doesn't cause needless network flapping. */
+#define BROKER_UNREACHABLE_MS      60000
+
 /* ---- MQTT topic scheme - fixed by the RPi platform, do not change
    without updating rpi-platform/src/MqttClient.cpp to match ---- */
 #define MQTT_TOPIC_SENSOR_PREFIX           "incubator/sensors/"
