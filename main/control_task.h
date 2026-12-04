@@ -9,23 +9,16 @@
 #include "incubator_state.h"
 #include "mqtt_link.h"
 
-/// Owns the LCD, heater relay, cooler and alarm, and runs the AUTO/MANUAL
-/// state machine. Consumes ControlEvent from its queue (sensor readings
-/// from SensorTask, commands from MqttLink) one at a time, so hardware
-/// writes are never interleaved from two tasks. Forwards motor commands
-/// to the motor queue rather than touching the stepper itself - MotorTask
-/// is the sole owner of that hardware.
 class ControlTask {
 public:
-    void start(QueueHandle_t controlQueue, QueueHandle_t motorQueue,
-               IncubatorState& rState, MqttLink& rMqtt);
+    esp_err_t start(QueueHandle_t controlQueue, QueueHandle_t motorQueue,
+                    IncubatorState& rState, MqttLink& rMqtt);
 
 private:
     QueueHandle_t controlQueue_ = nullptr;
     QueueHandle_t motorQueue_ = nullptr;
     IncubatorState *pState_ = nullptr;
     MqttLink *pMqtt_ = nullptr;
-
     GpioActuator heater_;
     GpioActuator cooler_;
     GpioActuator alarm_;
@@ -35,21 +28,23 @@ private:
 
     static void taskEntry(void *pvParameters);
     void run();
-
     static void eggTurnTimerTrampoline(TimerHandle_t timer);
     void onEggTurnTimer();
-
     GpioActuator *actuatorFor(PeripheralId id);
     static const char *peripheralName(PeripheralId id);
-
-    void applyActuator(PeripheralId id, bool on);
-    void refreshLcd();
-    void applyAutoControl(float temperature);
-    void handleSensorReading(float temperature, float humidity, bool valid);
-    void handleModeSet(IncubatorMode mode);
-    void handleActuatorSet(PeripheralId peripheral, bool on);
-    void handleTempLowSet(float value);
-    void handleTempHighSet(float value);
+    esp_err_t initActuators();
+    esp_err_t showBootScreen();
+    esp_err_t startEggTimer();
+    esp_err_t showReading(float temperature, float humidity);
+    esp_err_t refreshLcd();
+    esp_err_t applyActuator(PeripheralId id, bool on);
+    esp_err_t applyOutputs(bool heaterOn, bool coolerOn, bool alarmOn);
+    esp_err_t applyAutoControl(float temperature);
+    esp_err_t handleSensorReading(float temperature, float humidity, bool valid);
+    esp_err_t handleModeSet(IncubatorMode mode);
+    esp_err_t handleActuatorSet(PeripheralId peripheral, bool on);
+    esp_err_t handleTempLowSet(float value);
+    esp_err_t handleTempHighSet(float value);
 };
 
 #endif /* CONTROL_TASK_H */

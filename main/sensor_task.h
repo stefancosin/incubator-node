@@ -6,12 +6,9 @@
 #include "dht11.h"
 #include "mqtt_link.h"
 
-/// Reads the DHT11 every SENSOR_READ_INTERVAL_MS, publishes the raw
-/// readings to MQTT, and forwards a SensorReading ControlEvent to
-/// ControlTask's queue for it to act on (AUTO logic, LCD update).
 class SensorTask {
 public:
-    void start(QueueHandle_t controlQueue, MqttLink& rMqtt);
+    esp_err_t start(QueueHandle_t controlQueue, MqttLink& rMqtt);
 
 private:
     QueueHandle_t controlQueue_ = nullptr;

@@ -39,14 +39,14 @@ Adjust `main/incubator_config.h` if your board doesn't expose the same pins (sev
 Connects to the broker configured via `idf.py menuconfig` and talks the topic scheme the RPi platform expects - see [`rpi-platform`'s README](https://github.com/stefancosin/rpi-platform#mqtt-topic-scheme) for the full table. In short:
 
 - Publishes sensor readings to `incubator/sensors/<name>`
-- Publishes each actuator's (and `mode`'s, and the AUTO thresholds') state to `incubator/peripherals/<name>/state` on every real transition, plus unconditionally once at boot so the dashboard is never stale from a previous session
+- Publishes each actuator's (and `mode`'s, and the AUTO thresholds') state to `incubator/peripherals/<name>/state` on every real transition, and re-publishes all of them on every (re)connect to the broker. State messages are published with the retain flag, so a platform that starts later still receives the last known state; sensor readings and `/set` commands are not retained
 - Subscribes to `incubator/peripherals/+/set` for incoming commands
 
 Actuator `/set` commands are only honored in MANUAL mode; a `mode`/threshold `/set` is always honored.
 
 ### WiFi and finding the broker
 
-The node joins the SSID set under `idf.py menuconfig`; an optional second network can be configured as a fallback (for example a second access point for when the usual router isn't around). `WifiConnection` never gives up: after 3 failed attempts on one network it moves on to the other, and keeps alternating - also after the first connection, so a network that disappears is followed automatically instead of leaving the node offline until reboot. `MqttLink` additionally watches the broker: if it stays unreachable for 60 s while WiFi still looks fine (say the broker's host moved to a different network), it asks WiFi to switch networks.
+The node joins the SSID set under `idf.py menuconfig`; a second network must be configured as a fallback (for example a second access point for when the usual router isn't around), and the node refuses to start if either network has no SSID or password. `WifiConnection` never gives up: after 3 failed attempts on one network it moves on to the other, and keeps alternating - also after the first connection, so a network that disappears is followed automatically instead of leaving the node offline until reboot. `MqttLink` additionally watches the broker: if it stays unreachable for 60 s while WiFi still looks fine (say the broker's host moved to a different network), it asks WiFi to switch networks.
 
 The broker is addressed by name (`rpi-platform.local` by default) instead of a fixed IP: lwIP resolves `.local` names with a one-shot mDNS query, so the address can change with the network without reflashing.
 

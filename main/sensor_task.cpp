@@ -7,33 +7,47 @@
 static const char *TAG = "sensor_task";
 
 void SensorTask::taskEntry(void *pvParameters) {
-    static_cast<SensorTask *>(pvParameters)->run();
+
+    SensorTask *pTask = nullptr;
+
+    pTask = static_cast<SensorTask *>(pvParameters);
+    pTask->run();
 }
 
 void SensorTask::run() {
 
-    dht11_.init(DHT11_GPIO);
+    esp_err_t ret = ESP_OK;
+    float humidity = 0.0f;
+    float temperature = 0.0f;
+    bool valid = false;
+    ControlEvent evt{};
+
+    ret = dht11_.init(DHT11_GPIO);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "DHT11 init failed: %s", esp_err_to_name(ret));
+    }
 
     for (;;) {
-        float humidity = 0.0f;
-        float temperature = 0.0f;
-        esp_err_t err = dht11_.read(humidity, temperature);
-        bool valid = (err == ESP_OK);
 
-        if (!valid) {
-            ESP_LOGW(TAG, "DHT11 read failed: %s", esp_err_to_name(err));
-        } else {
+        humidity = 0.0f;
+        temperature = 0.0f;
+        valid = false;
+
+        ret = dht11_.read(humidity, temperature);
+        if (ret == ESP_OK) {
+            valid = true;
             pMqtt_->publishSensor(SENSOR_NAME_TEMPERATURE, temperature);
             pMqtt_->publishSensor(SENSOR_NAME_HUMIDITY, humidity);
+        } else {
+            ESP_LOGW(TAG, "DHT11 read failed: %s", esp_err_to_name(ret));
         }
 
-        ControlEvent evt{};
         evt.type = ControlEventType::SensorReading;
         evt.data.sensor.temperature = temperature;
         evt.data.sensor.humidity = humidity;
         evt.data.sensor.valid = valid;
 
-        if (xQueueSend(controlQueue_, &evt, pdMS_TO_TICKS(100)) != pdTRUE) {
+        if (xQueueSend(controlQueue_, &evt, pdMS_TO_TICKS(QUEUE_SEND_TIMEOUT_MS)) != pdTRUE) {
             ESP_LOGW(TAG, "control queue full, dropped sensor reading");
         }
 
@@ -41,16 +55,19 @@ void SensorTask::run() {
     }
 }
 
-void SensorTask::start(QueueHandle_t controlQueue, MqttLink& rMqtt) {
+esp_err_t SensorTask::start(QueueHandle_t controlQueue, MqttLink& rMqtt) {
+
+    esp_err_t ret = ESP_OK;
+    BaseType_t created = pdFAIL;
+
     controlQueue_ = controlQueue;
     pMqtt_ = &rMqtt;
 
-    /* Pinned to core 1, away from core 0 where the WiFi driver runs - the
-       DHT11 read's bit-banging is microsecond-sensitive, and standalone
-       testing showed 29/29 clean reads with no WiFi running vs. frequent
-       timeouts with the full firmware (WiFi+MQTT+motor) active, so this
-       reduces contention on the core actually doing the timing-critical
-       work. Doesn't fix electrical noise from WiFi TX bursts or the motor
-       - see the decoupling capacitor recommendation for that. */
-    xTaskCreatePinnedToCore(&SensorTask::taskEntry, "sensor_task", 4096, this, 5, nullptr, 1);
+    created = xTaskCreatePinnedToCore(&SensorTask::taskEntry, "sensor_task", SENSOR_TASK_STACK_BYTES,
+                                      this, TASK_PRIORITY, nullptr, SENSOR_TASK_CORE);
+    if (created != pdPASS) {
+        ret = ESP_ERR_NO_MEM;
+    }
+
+    return ret;
 }

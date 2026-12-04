@@ -1,99 +1,147 @@
 #include "motor_task.h"
 #include "incubator_config.h"
 #include "freertos/task.h"
+#include "esp_log.h"
+
+static const char *TAG = "motor_task";
 
 void MotorTask::publishMotorState(bool on) {
+
     if (pState_->setActuator(PeripheralId::Motor, on)) {
         pMqtt_->publishPeripheralState(PERIPHERAL_NAME_MOTOR, on);
     }
 }
 
-/* Polls motorQueue_ between steps (non-blocking) so a ManualOff arriving
-   mid-turn interrupts it immediately instead of waiting out the remaining
-   steps - manual control always wins over an in-progress AUTO turn. */
-void MotorTask::runAutoTurn180() {
+bool MotorTask::manualOffReceived() {
 
-    publishMotorState(true);
+    MotorCmd cmd;
+    bool received = false;
 
-    for (int i = 0; i < STEPPER_STEPS_180_DEG; i++) {
-        motor_.step(turnForward_);
-        vTaskDelay(pdMS_TO_TICKS(STEPPER_STEP_DELAY_MS));
-
-        MotorCmd cmd;
-        if (xQueueReceive(motorQueue_, &cmd, 0) == pdTRUE) {
-            if (cmd.type == MotorCmdType::ManualOff) {
-                break;
-            }
-            /* ManualOn or another AutoTurn180 while a turn is already in
-               progress - nothing to do, keep stepping */
+    if (xQueueReceive(motorQueue_, &cmd, 0) == pdTRUE) {
+        if (cmd.type == MotorCmdType::ManualOff) {
+            received = true;
         }
     }
 
-    motor_.stop();
+    return received;
+}
 
-    /* Next AUTO turn goes the other way - eggs rock back and forth
-       (+/-45 deg) like on a tilting tray instead of rolling in circles */
+esp_err_t MotorTask::runAutoTurn180() {
+
+    esp_err_t ret = ESP_OK;
+    esp_err_t stopRet = ESP_OK;
+    bool running = true;
+
+    publishMotorState(true);
+
+    for (int i = 0; (i < STEPPER_STEPS_180_DEG) && running; i++) {
+        ret = motor_.step(turnForward_);
+        if (ret == ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(STEPPER_STEP_DELAY_MS));
+            if (manualOffReceived()) {
+                running = false;
+            }
+        } else {
+            running = false;
+        }
+    }
+
+    stopRet = motor_.stop();
+    if (ret == ESP_OK) {
+        ret = stopRet;
+    }
+
     turnForward_ = !turnForward_;
 
     publishMotorState(false);
+
+    return ret;
 }
 
-/* Runs continuously until ManualOff arrives - lets a MANUAL-mode operator
-   spin the conveyor freely rather than being limited to a single
-   180-degree pulse. */
-void MotorTask::runManual() {
+esp_err_t MotorTask::runManual() {
+
+    esp_err_t ret = ESP_OK;
+    esp_err_t stopRet = ESP_OK;
+    bool running = true;
 
     publishMotorState(true);
 
-    MotorCmd cmd;
-    bool running = true;
     while (running) {
-        motor_.step(true);
-        if (xQueueReceive(motorQueue_, &cmd, pdMS_TO_TICKS(STEPPER_STEP_DELAY_MS)) == pdTRUE) {
-            if (cmd.type == MotorCmdType::ManualOff) {
+        ret = motor_.step(true);
+        if (ret == ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(STEPPER_STEP_DELAY_MS));
+            if (manualOffReceived()) {
                 running = false;
             }
+        } else {
+            running = false;
         }
     }
 
-    motor_.stop();
+    stopRet = motor_.stop();
+    if (ret == ESP_OK) {
+        ret = stopRet;
+    }
+
     publishMotorState(false);
+
+    return ret;
 }
 
 void MotorTask::taskEntry(void *pvParameters) {
-    static_cast<MotorTask *>(pvParameters)->run();
+
+    MotorTask *pTask = nullptr;
+
+    pTask = static_cast<MotorTask *>(pvParameters);
+    pTask->run();
 }
 
 void MotorTask::run() {
 
-    motor_.init(STEPPER_IN1_GPIO, STEPPER_IN2_GPIO, STEPPER_IN3_GPIO, STEPPER_IN4_GPIO);
-
-    /* Same reasoning as ControlTask's startup publish - state is only
-       published on a real transition, so publish the known-off startup
-       state unconditionally rather than leaving a stale retained value */
-    pMqtt_->publishPeripheralState(PERIPHERAL_NAME_MOTOR, false);
-
+    esp_err_t ret = ESP_OK;
     MotorCmd cmd;
+
+    ret = motor_.init(STEPPER_IN1_GPIO, STEPPER_IN2_GPIO, STEPPER_IN3_GPIO, STEPPER_IN4_GPIO);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Stepper init failed: %s", esp_err_to_name(ret));
+    }
+
     for (;;) {
         if (xQueueReceive(motorQueue_, &cmd, portMAX_DELAY) == pdTRUE) {
+            ret = ESP_OK;
+
             switch (cmd.type) {
                 case MotorCmdType::AutoTurn180:
-                    runAutoTurn180();
+                    ret = runAutoTurn180();
                     break;
                 case MotorCmdType::ManualOn:
-                    runManual();
+                    ret = runManual();
                     break;
                 case MotorCmdType::ManualOff:
-                    /* Already idle - stray OFF with nothing running, ignore */
                     break;
+            }
+
+            if (ret != ESP_OK) {
+                ESP_LOGE(TAG, "Motor movement failed: %s", esp_err_to_name(ret));
             }
         }
     }
 }
 
-void MotorTask::start(QueueHandle_t motorQueue, IncubatorState& rState, MqttLink& rMqtt) {
+esp_err_t MotorTask::start(QueueHandle_t motorQueue, IncubatorState& rState, MqttLink& rMqtt) {
+
+    esp_err_t ret = ESP_OK;
+    BaseType_t created = pdFAIL;
+
     motorQueue_ = motorQueue;
     pState_ = &rState;
     pMqtt_ = &rMqtt;
-    xTaskCreate(&MotorTask::taskEntry, "motor_task", 4096, this, 5, nullptr);
+
+    created = xTaskCreate(&MotorTask::taskEntry, "motor_task", MOTOR_TASK_STACK_BYTES,
+                          this, TASK_PRIORITY, nullptr);
+    if (created != pdPASS) {
+        ret = ESP_ERR_NO_MEM;
+    }
+
+    return ret;
 }
