@@ -1,12 +1,32 @@
 #include "gpio_actuator.h"
 
-void GpioActuator::init(gpio_num_t pin) {
+esp_err_t GpioActuator::init(gpio_num_t pin) {
+
+    esp_err_t ret = ESP_OK;
+
     pin_ = pin;
-    gpio_reset_pin(pin_);
-    gpio_set_direction(pin_, GPIO_MODE_OUTPUT);
-    gpio_set_level(pin_, 0);
+
+    ret = gpio_reset_pin(pin_);
+    if (ret == ESP_OK) {
+        ret = gpio_set_level(pin_, 0);
+        if (ret == ESP_OK) {
+            ret = gpio_set_direction(pin_, GPIO_MODE_OUTPUT);
+        }
+    }
+
+    return ret;
 }
 
-void GpioActuator::set(bool on) {
-    gpio_set_level(pin_, on ? 1 : 0);
+esp_err_t GpioActuator::set(bool on) {
+
+    esp_err_t ret = ESP_OK;
+    int level = 0;
+
+    if (on) {
+        level = 1;
+    }
+
+    ret = gpio_set_level(pin_, level);
+
+    return ret;
 }

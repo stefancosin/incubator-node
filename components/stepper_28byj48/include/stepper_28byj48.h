@@ -1,31 +1,23 @@
 #ifndef STEPPER_28BYJ48_H
 #define STEPPER_28BYJ48_H
 
+#include "esp_err.h"
 #include "driver/gpio.h"
 
-/* 28BYJ-48 (via ULN2003) half-step driver. Caller owns timing between
-   steps (see MotorTask) - this only knows how to energize one step. */
+// Number of coils (IN1..IN4) and of half-steps in one full cycle of the sequence //
+#define STEPPER_COILS       4
+#define STEPPER_PHASES      8
+
 class Stepper28BYJ48 {
 public:
-    void init(gpio_num_t in1, gpio_num_t in2, gpio_num_t in3, gpio_num_t in4);
-
-    /// Energizes the coils for the next half-step and advances the
-    /// internal step index.
-    /// @param forward true to advance the sequence, false to reverse it.
-    void step(bool forward);
-
-    /// De-energizes all coils - stops holding torque and current draw
-    /// between moves.
-    void stop();
+    esp_err_t init(gpio_num_t in1, gpio_num_t in2, gpio_num_t in3, gpio_num_t in4);
+    esp_err_t step(bool forward);
+    esp_err_t stop();
 
 private:
-    gpio_num_t in1_ = GPIO_NUM_NC;
-    gpio_num_t in2_ = GPIO_NUM_NC;
-    gpio_num_t in3_ = GPIO_NUM_NC;
-    gpio_num_t in4_ = GPIO_NUM_NC;
+    gpio_num_t pins_[STEPPER_COILS] = {GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC};
     int stepIndex_ = 0;
-
-    void writeCoils(int a, int b, int c, int d);
+    esp_err_t writeCoils(const uint8_t *pLevels);
 };
 
 #endif /* STEPPER_28BYJ48_H */

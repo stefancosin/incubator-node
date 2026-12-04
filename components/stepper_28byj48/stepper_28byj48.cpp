@@ -1,51 +1,79 @@
 #include "stepper_28byj48.h"
 
-void Stepper28BYJ48::writeCoils(int a, int b, int c, int d) {
-    gpio_set_level(in1_, a);
-    gpio_set_level(in2_, b);
-    gpio_set_level(in3_, c);
-    gpio_set_level(in4_, d);
+// Half-step sequence //
+static const uint8_t HALF_STEP_SEQUENCE[STEPPER_PHASES][STEPPER_COILS] = {
+    {1, 0, 0, 0},
+    {1, 1, 0, 0},
+    {0, 1, 0, 0},
+    {0, 1, 1, 0},
+    {0, 0, 1, 0},
+    {0, 0, 1, 1},
+    {0, 0, 0, 1},
+    {1, 0, 0, 1},
+};
+
+static const uint8_t ALL_COILS_OFF[STEPPER_COILS] = {0, 0, 0, 0};
+
+// Writes one level per coil, stops at the first GPIO error //
+esp_err_t Stepper28BYJ48::writeCoils(const uint8_t *pLevels) {
+
+    esp_err_t ret = ESP_OK;
+
+    for (int i = 0; (i < STEPPER_COILS) && (ret == ESP_OK); i++) {
+        ret = gpio_set_level(pins_[i], pLevels[i]);
+    }
+
+    return ret;
 }
 
-void Stepper28BYJ48::init(gpio_num_t in1, gpio_num_t in2, gpio_num_t in3, gpio_num_t in4) {
+esp_err_t Stepper28BYJ48::init(gpio_num_t in1, gpio_num_t in2, gpio_num_t in3, gpio_num_t in4) {
 
-    in1_ = in1;
-    in2_ = in2;
-    in3_ = in3;
-    in4_ = in4;
+    esp_err_t ret = ESP_OK;
+
+    pins_[0] = in1;
+    pins_[1] = in2;
+    pins_[2] = in3;
+    pins_[3] = in4;
     stepIndex_ = 0;
 
-    const gpio_num_t pins[4] = {in1_, in2_, in3_, in4_};
-    for (gpio_num_t pin : pins) {
-        gpio_reset_pin(pin);
-        gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+    for (int i = 0; (i < STEPPER_COILS) && (ret == ESP_OK); i++) {
+        ret = gpio_reset_pin(pins_[i]);
+        if (ret == ESP_OK) {
+            ret = gpio_set_level(pins_[i], 0);
+            if (ret == ESP_OK) {
+                ret = gpio_set_direction(pins_[i], GPIO_MODE_OUTPUT);
+            }
+        }
     }
 
-    stop();
+    return ret;
 }
 
-void Stepper28BYJ48::step(bool forward) {
+esp_err_t Stepper28BYJ48::step(bool forward) {
 
-    switch (stepIndex_) {
-        case 0: writeCoils(1, 0, 0, 0); break;
-        case 1: writeCoils(1, 1, 0, 0); break;
-        case 2: writeCoils(0, 1, 0, 0); break;
-        case 3: writeCoils(0, 1, 1, 0); break;
-        case 4: writeCoils(0, 0, 1, 0); break;
-        case 5: writeCoils(0, 0, 1, 1); break;
-        case 6: writeCoils(0, 0, 0, 1); break;
-        case 7: writeCoils(1, 0, 0, 1); break;
-        default: writeCoils(0, 0, 0, 0); break;
+    esp_err_t ret = ESP_OK;
+    int increment = 0;
+
+    ret = writeCoils(HALF_STEP_SEQUENCE[stepIndex_]);
+
+    // Going backwards is +7, which is the same as -1 modulo the 8 phases //
+    if (forward) {
+        increment = 1;
+    } else {
+        increment = STEPPER_PHASES - 1;
     }
 
-    stepIndex_ += forward ? 1 : -1;
-    if (stepIndex_ > 7) {
-        stepIndex_ = 0;
-    } else if (stepIndex_ < 0) {
-        stepIndex_ = 7;
-    }
+    // Next phase, wraps around at both ends of the sequence //
+    stepIndex_ = (stepIndex_ + increment) % STEPPER_PHASES;
+
+    return ret;
 }
 
-void Stepper28BYJ48::stop() {
-    writeCoils(0, 0, 0, 0);
+esp_err_t Stepper28BYJ48::stop() {
+
+    esp_err_t ret = ESP_OK;
+
+    ret = writeCoils(ALL_COILS_OFF);
+
+    return ret;
 }

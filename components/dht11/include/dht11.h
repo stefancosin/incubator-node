@@ -5,15 +5,16 @@
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 
+#define DHT11_EDGE_TIMEOUT_US       100
+#define DHT11_START_SIGNAL_MS       20
+#define DHT11_RELEASE_DELAY_US      30
+#define DHT11_BIT_ONE_MIN_US        40
+#define DHT11_FRAME_BITS            40
+#define DHT11_FRAME_BYTES           5
+
 class Dht11 {
 public:
-    /// Configures the data pin. Call once at startup.
-    void init(gpio_num_t pin);
-
-    /// Runs one full read cycle (start pulse, sensor response, 40 data
-    /// bits) and validates the checksum.
-    /// @return ESP_OK on success, ESP_ERR_TIMEOUT if the sensor didn't
-    ///         respond in time, ESP_ERR_INVALID_CRC on checksum mismatch.
+    esp_err_t init(gpio_num_t pin);
     esp_err_t read(float& rOutHumidity, float& rOutTemperature);
 
 private:
@@ -21,6 +22,12 @@ private:
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
 
     esp_err_t waitForLevel(int level, int timeoutUs);
+    esp_err_t readBit(uint8_t& rOutBit);
+    esp_err_t waitForResponse();
+    esp_err_t readBits(uint8_t *pData);
+    esp_err_t receiveFrame(uint8_t *pData);
+    esp_err_t releaseLine();
+    esp_err_t readFrame(uint8_t *pData);
 };
 
 #endif /* DHT11_H */
